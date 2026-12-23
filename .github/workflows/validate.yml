@@ -5,8 +5,8 @@ on:
       runner:
         description: Apple build image
         type: choice
-        options: [macos-26-intel, macos-26, xcode-27]
-        default: macos-26
+        options: [macos-26, macos-15, macos-26-intel, xcode-27]
+        default: macos-15
   push:
     branches: [main, ios18-support]
     paths:
@@ -37,13 +37,17 @@ jobs:
       - run: python3 Scripts/test-bootstrap.py
   ios-build:
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/ios18-support')
-    runs-on: ${{ inputs.runner == 'xcode-27' && 'xcode-27' || inputs.runner == 'macos-26-intel' && 'macos-26-intel' || 'macos-26' }}
+    runs-on: ${{ inputs.runner == 'xcode-27' && 'xcode-27' || inputs.runner == 'macos-26-intel' && 'macos-26-intel' || inputs.runner == 'macos-26' && 'macos-26' || 'macos-15' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v6
       - name: Inspect Apple toolchain
         run: |
           sw_vers
+          if [[ "$(sw_vers -productVersion)" == 15.* ]]; then
+            export DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer
+            echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          fi
           xcodebuild -version
           swift --version
           xcrun --sdk iphoneos --show-sdk-version
@@ -52,7 +56,14 @@ jobs:
         env:
           HOMEBREW_NO_AUTO_UPDATE: '1'
         run: |
-          brew install xcodegen ripgrep
+          for tool in xcodegen rg; do
+            if ! command -v "$tool" >/dev/null; then
+              formula="$tool"
+              if [[ "$tool" == rg ]]; then formula=ripgrep; fi
+              brew install --force-bottle "$formula"
+            fi
+            if [[ "$tool" == rg ]]; then rg --version; else xcodegen version; fi
+          done
           if ! command -v rustup >/dev/null 2>&1; then
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs -o /tmp/rustup-init.sh
             sh /tmp/rustup-init.sh -y --profile minimal --no-modify-path
