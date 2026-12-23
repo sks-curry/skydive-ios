@@ -10,7 +10,7 @@
     },
     "probePatch": {
       "path": "Patches/devicehub-media-diagnostics.patch",
-      "sha256": "be49c4ac91e59bad07f669a70d9b65c7e1d643454d20ad86fa148c38675e897d",
+      "sha256": "198f8a441b78e542954b4cf88e41e4753250c193f01fe21a980d2726a9ab06aa",
       "files": {
         "Packages/DeviceHubKit/Sources/DeviceHubMedia/DeviceHubMedia.swift": {
           "before": "af3f4f88be05ee72d52458fc3462a8b25dfd83205248576695743bc23dcf3ccc",
@@ -87,6 +87,14 @@
         "Packages/DeviceHubKit/Sources/DeviceHubPersistence/PairingIdentifiers.swift": {
           "before": "228ac01595fd1ad054b9d533d418b6f6a2d3c68ce7c462e7bc80c94fd9535e11",
           "after": "31f5af02e0891039fead30704d6b6c5404d9b69b1c4a00625e3dda39618b68d9"
+        },
+        "Packages/DeviceHubKit/Package.swift": {
+          "before": "f8b288a82b73287efc00ee929c69a09ae456d88ae26f7cc0e6bb419e5df8d3da",
+          "after": "a9a205d4eadf8d99e138edb1befe02d0b5dacfccaa51c2070ff53446de38867c"
+        },
+        "Scripts/build-protocol-xcframework.sh": {
+          "before": "33822ba8c430c586025a9c1358ab2e33835de75cfbbabcb6c251de7f4c94be6a",
+          "after": "45f07acbdb18310a593e57944f1295ddd93ee9ef2f05718ee144c811426663e8"
         }
       }
     }
