@@ -1,8 +1,14 @@
 name: Validate cell-use
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: Apple build image
+        type: choice
+        options: [macos-26, xcode-27]
+        default: macos-26
   push:
-    branches: [main]
+    branches: [main, ios18-support]
     paths:
       - Runtime/**
       - Examples/**
@@ -23,19 +29,24 @@ jobs:
     runs-on: ubuntu-latest
     container: swift:6.4.0
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: Install bootstrap test tools
         run: apt-get update -qq && apt-get install -y --no-install-recommends python3 git
       - run: swift test
       - run: swift test --package-path Runtime
       - run: python3 Scripts/test-bootstrap.py
   ios-build:
-    # Compile on GitHub's documented Xcode 27 preview image; no signing secrets.
-    # Deliberately opt-in because macOS minutes may count against the account.
-    if: github.event_name == 'workflow_dispatch'
-    runs-on: xcode-27
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/ios18-support')
+    runs-on: ${{ inputs.runner == 'xcode-27' && 'xcode-27' || 'macos-26' }}
+    timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
+      - name: Inspect Apple toolchain
+        run: |
+          sw_vers
+          xcodebuild -version
+          swift --version
+          xcrun --sdk iphoneos --show-sdk-version
       - name: Prepare build tools
         run: |
           brew install xcodegen ripgrep
@@ -44,16 +55,36 @@ jobs:
             sh /tmp/rustup-init.sh -y --profile minimal --no-modify-path
           fi
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-      - run: bash Scripts/build-macos.sh
+      - name: Build unsigned iOS app
+        run: |
+          if [[ "$(xcodebuild -version)" == "Xcode 26."* ]]; then
+            # Adapt only the temporary CI checkout, after dependency verification.
+            python3 - <<'PY'
+          from pathlib import Path
+          source = Path("Scripts/build-macos.sh").read_text()
+          guard = next(line for line in source.splitlines() if line.startswith("xcodebuild -version |"))
+          source = source.replace(guard, "xcodebuild -version | grep -E '^Xcode 26[.]'")
+          anchor = "python3 Scripts/bootstrap.py\n"
+          assert source.count(anchor) == 1
+          manifest = ".build/devicehub/Packages/DeviceHubKit/Package.swift"
+          adapt = f"""grep -q '^// swift-tools-version: 6[.]4' {manifest}
+          sed -i '' '1s/6[.]4/6.2/' {manifest}
+          """
+          Path("Scripts/build-ci26.sh").write_text(source.replace(anchor, anchor + adapt))
+          PY
+            bash Scripts/build-ci26.sh
+          else
+            bash Scripts/build-macos.sh
+          fi
       - name: Preserve synthetic OCR fixture on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: synthetic-ocr-fixture
           path: '**/ocr-fixture-*.png'
           include-hidden-files: true
           if-no-files-found: ignore
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always() && !cancelled()
         with:
           name: unsigned-cell-use-demo
