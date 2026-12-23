@@ -6,7 +6,7 @@ on:
         description: Apple build image
         type: choice
         options: [macos-26, macos-15, macos-26-intel, xcode-27]
-        default: macos-15
+        default: macos-26-intel
   push:
     branches: [main, ios18-support]
     paths:
@@ -37,7 +37,7 @@ jobs:
       - run: python3 Scripts/test-bootstrap.py
   ios-build:
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/ios18-support')
-    runs-on: ${{ inputs.runner == 'xcode-27' && 'xcode-27' || inputs.runner == 'macos-26-intel' && 'macos-26-intel' || inputs.runner == 'macos-26' && 'macos-26' || 'macos-15' }}
+    runs-on: ${{ inputs.runner == 'xcode-27' && 'xcode-27' || inputs.runner == 'macos-15' && 'macos-15' || inputs.runner == 'macos-26' && 'macos-26' || 'macos-26-intel' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v6
@@ -52,23 +52,30 @@ jobs:
           swift --version
           xcrun --sdk iphoneos --show-sdk-version
       - name: Prepare build tools
-        timeout-minutes: 10
+        timeout-minutes: 20
         env:
           HOMEBREW_NO_AUTO_UPDATE: '1'
         run: |
-          for tool in xcodegen rg; do
-            if ! command -v "$tool" >/dev/null; then
-              formula="$tool"
-              if [[ "$tool" == rg ]]; then formula=ripgrep; fi
-              brew install --force-bottle "$formula"
-            fi
-            if [[ "$tool" == rg ]]; then rg --version; else xcodegen version; fi
-          done
           if ! command -v rustup >/dev/null 2>&1; then
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs -o /tmp/rustup-init.sh
             sh /tmp/rustup-init.sh -y --profile minimal --no-modify-path
           fi
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.cargo/bin:$PATH"
+          if [[ "$(uname -m)" == x86_64 ]]; then
+            git clone --depth 1 --branch 2.49.1 https://github.com/yonaskolb/XcodeGen.git "$RUNNER_TEMP/XcodeGen"
+            swift build --package-path "$RUNNER_TEMP/XcodeGen" -c release --product xcodegen
+            tools="$(swift build --package-path "$RUNNER_TEMP/XcodeGen" -c release --show-bin-path)"
+            echo "$tools" >> "$GITHUB_PATH"
+            export PATH="$tools:$PATH"
+            if ! command -v rg >/dev/null; then
+              rustup run stable cargo install ripgrep --version 14.1.1 --locked
+            fi
+          else
+            brew install --force-bottle xcodegen ripgrep
+          fi
+          xcodegen version
+          rg --version
       - name: Build unsigned iOS app
         run: |
           if [[ "$(xcodebuild -version)" == "Xcode 26."* ]]; then
