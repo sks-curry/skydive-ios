@@ -69,6 +69,7 @@ jobs:
           manifest = ".build/devicehub/Packages/DeviceHubKit/Package.swift"
           adapt = f"""grep -q '^// swift-tools-version: 6[.]4' {manifest}
           sed -i '' '1s/6[.]4/6.2/' {manifest}
+          sed -i '' 's/Xcode 27/Xcode 26/g' .build/devicehub/Scripts/build-protocol-xcframework.sh
           """
           Path("Scripts/build-ci26.sh").write_text(source.replace(anchor, anchor + adapt))
           PY
@@ -85,7 +86,7 @@ jobs:
           include-hidden-files: true
           if-no-files-found: ignore
       - uses: actions/upload-artifact@v6
-        if: always() && !cancelled()
+        if: ${{ !cancelled() && hashFiles('.build/cell-use-demo-unsigned.ipa') != '' }}
         with:
           name: unsigned-cell-use-demo
           path: .build/cell-use-demo-unsigned.ipa
