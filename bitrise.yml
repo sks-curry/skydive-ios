@@ -1,0 +1,79 @@
+format_version: "13"
+default_step_lib_source: https://github.com/bitrise-io/bitrise-steplib.git
+project_type: ios
+meta:
+  bitrise.io:
+    stack: osx-xcode-27.1.x
+workflows:
+  primary:
+    title: SkyPhone iOS 18 unsigned device build
+    steps:
+      - git-clone@8: {}
+      - script@1:
+          title: Verify toolchain and prepare rustup
+          inputs:
+            - content: |-
+                #!/bin/bash
+                set -euo pipefail
+                cd "$BITRISE_SOURCE_DIR"
+                test -f Scripts/build-macos.sh
+                git rev-parse HEAD
+                xcodebuild -version
+                xcodebuild -version | grep -E '^Xcode 27([.]|$)'
+                xcrun --sdk iphoneos --show-sdk-version
+                swift --version
+                xcodegen version
+                rg --version
+                export PATH="$HOME/.cargo/bin:$PATH"
+                if ! command -v rustup >/dev/null; then
+                  installer=$(mktemp)
+                  curl --fail --silent --show-error --location --retry 3 --proto '=https' --proto-redir '=https' https://sh.rustup.rs -o "$installer"
+                  sh "$installer" -y --profile minimal --no-modify-path --default-toolchain 1.95.0
+                  rm -f "$installer"
+                fi
+                rustup --version
+      - script@1:
+          title: Build DeviceHub, app and extensions, run integration tests
+          inputs:
+            - content: |-
+                #!/bin/bash
+                set -euo pipefail
+                cd "$BITRISE_SOURCE_DIR"
+                export PATH="$HOME/.cargo/bin:$PATH"
+                bash Scripts/build-macos.sh
+      - script@1:
+          title: Check packaged iOS versions and export unsigned IPA
+          inputs:
+            - content: |-
+                #!/bin/bash
+                set -euo pipefail
+                cd "$BITRISE_SOURCE_DIR"
+                python3 - <<'PY'
+                import pathlib, plistlib, re, zipfile
+                root = 'Payload/CellUseDemo.app/'
+                expected = {root, root+'PlugIns/GlideTunnel.appex/', root+'PlugIns/SkydiveActivity.appex/'}
+                with zipfile.ZipFile('.build/cell-use-demo-unsigned.ipa') as archive:
+                    if archive.testzip() is not None:
+                        raise SystemExit('Invalid IPA checksum')
+                    names = set(archive.namelist())
+                    bundles = expected | {n[:-10] for n in names if n.startswith(root) and n.endswith('.framework/Info.plist')}
+                    for path in sorted(bundles):
+                        info = plistlib.loads(archive.read(path+'Info.plist'))
+                        executable = path + info['CFBundleExecutable']
+                        if archive.getinfo(executable).file_size == 0:
+                            raise SystemExit('Empty binary: '+executable)
+                        minimum = info.get('MinimumOSVersion', '')
+                        print(path, minimum)
+                        if not re.fullmatch(r'[0-9]+(?:[.][0-9]+){0,2}', minimum):
+                            raise SystemExit('Missing or invalid MinimumOSVersion: '+path)
+                        version = tuple(map(int, (minimum+'.0.0').split('.')[:3]))
+                        if version > (18,0,0) or (path in expected and version != (18,0,0)):
+                            raise SystemExit('Incompatible iOS deployment target: '+path)
+                PY
+                cp .build/cell-use-demo-unsigned.ipa "$BITRISE_DEPLOY_DIR/SkyPhone-iOS18-unsigned.ipa"
+      - deploy-to-bitrise-io@2:
+          is_always_run: false
+          inputs:
+            - deploy_path: "$BITRISE_DEPLOY_DIR/SkyPhone-iOS18-unsigned.ipa"
+            - is_enable_public_page: "false"
+            - notify_user_groups: none
