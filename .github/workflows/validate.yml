@@ -1,12 +1,6 @@
 name: Validate cell-use
 on:
   workflow_dispatch:
-    inputs:
-      runner:
-        description: Apple build image
-        type: choice
-        options: [macos-26, macos-15, macos-26-intel, xcode-27]
-        default: macos-26-intel
   push:
     branches: [main, ios18-support]
     paths:
@@ -37,78 +31,87 @@ jobs:
       - run: python3 Scripts/test-bootstrap.py
   ios-build:
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/ios18-support')
-    runs-on: ${{ inputs.runner == 'xcode-27' && 'xcode-27' || inputs.runner == 'macos-15' && 'macos-15' || inputs.runner == 'macos-26' && 'macos-26' || 'macos-26-intel' }}
+    runs-on: xcode-27
     timeout-minutes: 60
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      RUSTUP_TOOLCHAIN: '1.95.0'
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v6
-      - name: Inspect Apple toolchain
+        with:
+          persist-credentials: false
+      - name: Verify Apple toolchain
         run: |
+          mkdir -p "$RUNNER_TEMP/ios-logs"
           sw_vers
-          if [[ "$(sw_vers -productVersion)" == 15.* ]]; then
-            export DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer
-            echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
-          fi
           xcodebuild -version
           swift --version
           xcrun --sdk iphoneos --show-sdk-version
-      - name: Prepare build tools
-        timeout-minutes: 20
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: '1'
+          xcodebuild -version | grep -E '^Xcode 27([.]|$)'
+      - name: Install XcodeGen and ripgrep
+        timeout-minutes: 5
         run: |
-          if ! command -v rustup >/dev/null 2>&1; then
-            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs -o /tmp/rustup-init.sh
-            sh /tmp/rustup-init.sh -y --profile minimal --no-modify-path
-          fi
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          export PATH="$HOME/.cargo/bin:$PATH"
-          if [[ "$(uname -m)" == x86_64 ]]; then
-            git clone --depth 1 --branch 2.49.1 https://github.com/yonaskolb/XcodeGen.git "$RUNNER_TEMP/XcodeGen"
-            swift build --package-path "$RUNNER_TEMP/XcodeGen" -c release --product xcodegen
-            tools="$(swift build --package-path "$RUNNER_TEMP/XcodeGen" -c release --show-bin-path)"
-            echo "$tools" >> "$GITHUB_PATH"
-            export PATH="$tools:$PATH"
-            if ! command -v rg >/dev/null; then
-              rustup run stable cargo install ripgrep --version 14.1.1 --locked
-            fi
-          else
-            brew install --force-bottle xcodegen ripgrep
-          fi
+          exec > >(tee "$RUNNER_TEMP/ios-logs/Install-XcodeGen.log") 2>&1
+          brew install --force-bottle xcodegen ripgrep
           xcodegen version
           rg --version
-      - name: Build unsigned iOS app
+      - name: Install Rust targets
+        timeout-minutes: 8
         run: |
-          if [[ "$(xcodebuild -version)" == "Xcode 26."* ]]; then
-            # Adapt only the temporary CI checkout, after dependency verification.
-            python3 - <<'PY'
-          from pathlib import Path
-          source = Path("Scripts/build-macos.sh").read_text()
-          guard = next(line for line in source.splitlines() if line.startswith("xcodebuild -version |"))
-          source = source.replace(guard, "xcodebuild -version | grep -E '^Xcode 26[.]'")
-          anchor = "python3 Scripts/bootstrap.py\n"
-          assert source.count(anchor) == 1
-          manifest = ".build/devicehub/Packages/DeviceHubKit/Package.swift"
-          adapt = f"""grep -q '^// swift-tools-version: 6[.]4' {manifest}
-          sed -i '' '1s/6[.]4/6.2/' {manifest}
-          sed -i '' 's/Xcode 27/Xcode 26/g' .build/devicehub/Scripts/build-protocol-xcframework.sh
-          """
-          Path("Scripts/build-ci26.sh").write_text(source.replace(anchor, anchor + adapt))
-          PY
-            bash Scripts/build-ci26.sh
-          else
-            bash Scripts/build-macos.sh
-          fi
-      - name: Preserve synthetic OCR fixture on failure
-        if: failure()
-        uses: actions/upload-artifact@v6
-        with:
-          name: synthetic-ocr-fixture
-          path: '**/ocr-fixture-*.png'
-          include-hidden-files: true
-          if-no-files-found: ignore
+          exec > >(tee "$RUNNER_TEMP/ios-logs/Install-Rust.log") 2>&1
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          rustup target add --toolchain "$RUSTUP_TOOLCHAIN" aarch64-apple-ios aarch64-apple-ios-sim
+      - name: Prepare pinned DeviceHub
+        run: |
+          exec > >(tee "$RUNNER_TEMP/ios-logs/Prepare-pinned.log") 2>&1
+          python3 Scripts/bootstrap.py
+      - name: Build Rust bridge
+        run: |
+          exec > >(tee "$RUNNER_TEMP/ios-logs/Build-Rust.log") 2>&1
+          bash Scripts/build-glide-pairing.sh
+      - name: Generate Xcode project
+        run: |
+          exec > >(tee "$RUNNER_TEMP/ios-logs/Generate-Xcode.log") 2>&1
+          xcodegen generate --spec project.yml
+      - name: Resolve Swift dependencies
+        run: |
+          exec > >(tee "$RUNNER_TEMP/ios-logs/Resolve-Swift.log") 2>&1
+          xcodebuild -resolvePackageDependencies -project CellUseDemo.xcodeproj -scheme CellUseDemo -derivedDataPath .build/DerivedData
+      - name: Compile unsigned iPhone app
+        run: |
+          exec > >(tee "$RUNNER_TEMP/ios-logs/Compile-unsigned.log") 2>&1
+          xcodebuild -project CellUseDemo.xcodeproj -scheme CellUseDemo \
+            -skipMacroValidation -configuration Debug -destination 'generic/platform=iOS' \
+            -derivedDataPath .build/DerivedData CODE_SIGNING_ALLOWED=NO build
+      - name: Verify iOS 18 deployment and package
+        run: |
+          exec > >(tee "$RUNNER_TEMP/ios-logs/Verify-iOS.log") 2>&1
+          app=.build/DerivedData/Build/Products/Debug-iphoneos/CellUseDemo.app
+          for plist in "$app/Info.plist" "$app"/PlugIns/*.appex/Info.plist; do
+            version=$(plutil -extract MinimumOSVersion raw "$plist")
+            echo "$plist -> $version"
+            [[ "$version" == 18.0 ]]
+          done
+          python3 Scripts/package-unsigned.py
+          unzip -tq .build/cell-use-demo-unsigned.ipa
       - uses: actions/upload-artifact@v6
-        if: ${{ !cancelled() && hashFiles('.build/cell-use-demo-unsigned.ipa') != '' }}
         with:
           name: unsigned-cell-use-demo
           path: .build/cell-use-demo-unsigned.ipa
           if-no-files-found: error
+      - name: Run Darwin integration tests
+        run: |
+          exec > >(tee "$RUNNER_TEMP/ios-logs/Run-Darwin.log") 2>&1
+          swift test
+          swift test --package-path Runtime
+      - name: Preserve build diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: macos-diagnostics
+          path: ${{ runner.temp }}/ios-logs/*.log
+          retention-days: 5
+          if-no-files-found: ignore
