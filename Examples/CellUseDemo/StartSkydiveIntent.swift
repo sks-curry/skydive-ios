@@ -19,6 +19,7 @@ import Observation
 struct StartSkydiveIntent: AppIntent {
     static let title: LocalizedStringResource = "Start SkyPhone"
     static let description = IntentDescription("Open SkyPhone and start sharing your screen and microphone with OpenAI using your sharing preferences.")
+    @available(iOS 26.0, *)
     static var supportedModes: IntentModes { .foreground(.immediate) }
     static var authenticationPolicy: IntentAuthenticationPolicy { .requiresLocalDeviceAuthentication }
 
@@ -26,6 +27,13 @@ struct StartSkydiveIntent: AppIntent {
         SkydiveLaunch.shared.request()
         return .result()
     }
+}
+
+// iOS 18 uses the legacy AppIntent foreground setting. Authentication
+// and first-use consent remain unchanged on every supported OS.
+@available(*, deprecated)
+extension StartSkydiveIntent {
+    static var openAppWhenRun: Bool { true }
 }
 
 struct SkydiveShortcuts: AppShortcutsProvider {
