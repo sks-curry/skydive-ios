@@ -8,7 +8,7 @@ import UIKit
 final class PairingBackgroundWork {
     private var pendingHandoff: (() -> Void)?
     private var identifier: String?
-    private var task: BGContinuedProcessingTask?
+    private var task: BGTask?
     private var phase: PairingAttempt.Phase = .starting
     var running: Bool { task != nil }
 
@@ -31,6 +31,12 @@ final class PairingBackgroundWork {
 
     private func submit(journey: SetupJourney?, granted: @escaping @MainActor () -> Void,
                         expired: @escaping @MainActor () -> Void) {
+        // Earlier OS releases rely on the existing bounded UIApplication
+        // background lease. Never report a continued-processing grant there.
+        guard #available(iOS 27.0, *) else {
+            journey?.record(.execution(.fallback))
+            return
+        }
         guard UIApplication.shared.applicationState != .background,
               let bundle = Bundle.main.bundleIdentifier else {
             journey?.record(.execution(.fallback))
@@ -83,7 +89,7 @@ final class PairingBackgroundWork {
 
     func update(_ next: PairingAttempt.Phase) {
         phase = next
-        guard let task else { return }
+        guard #available(iOS 27.0, *), let task = task as? BGContinuedProcessingTask else { return }
         let status: (Int64, String) = switch next {
         case .starting: (1, "Starting pairing")
         case .codeShown: (2, "Open Developer Mode in Settings")

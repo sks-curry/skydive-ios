@@ -348,10 +348,15 @@ final class ProbeModel {
     var canStart: Bool { initialized && !pairing && !connecting && !closing && !hasSession && !applyingRoute && !continuedWork.pending }
 
     var canStartExtended: Bool {
-        canStart || (initialized && hasSession && !extendedRun && !pairing && !connecting && !closing && !testing && !applyingRoute && !continuedWork.pending && selectedSignature != nil)
+        guard continuedWork.supported else { return false }
+        return canStart || (initialized && hasSession && !extendedRun && !pairing && !connecting && !closing && !testing && !applyingRoute && !continuedWork.pending && selectedSignature != nil)
     }
 
     func startExtended(to device: DeviceSummary) {
+        guard continuedWork.supported else {
+            message = "Extended background work requires iOS 27. Use normal Connect."
+            return
+        }
         guard canStartExtended, !backgrounded else { return }
         if hasSession {
             let generation = evidence.generation

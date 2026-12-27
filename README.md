@@ -21,6 +21,18 @@ SkyPhone lets you talk to your iPhone across apps. It shares the screen and micr
 > **Unofficial iOS client**<br>
 > This independent project has no affiliation with or endorsement from OpenAI or Apple. It requires a ChatGPT account with SkyPhone access. The connection is experimental, and service changes can break sign-in or live sessions.
 
+## iOS 18 compatibility branch
+
+This experimental branch targets iOS 18.0 for compilation. A successful
+unsigned build does not establish installation, account access, device pairing,
+or screen/input functionality on an iOS 18 device. The original iOS 27 setup
+and support assumptions below still apply to the upstream project.
+
+Extended diagnostic background runs use an iOS 27 API and remain disabled on
+earlier systems. Pairing on those systems uses the existing bounded UIKit
+background allowance; if it expires, retry from the foreground. No persistent
+background execution is claimed on iOS 18.
+
 ## First session
 
 | | On your iPhone |

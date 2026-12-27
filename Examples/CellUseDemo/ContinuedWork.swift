@@ -29,7 +29,7 @@ final class ContinuedWork {
         var expirationSecondsSinceProgress: Double?
     }
     private(set) var snapshot = Snapshot()
-    @ObservationIgnored private var task: BGContinuedProcessingTask?
+    @ObservationIgnored private var task: BGTask?
     @ObservationIgnored private var identifier: String?
     @ObservationIgnored private var start: (() -> Void)?
     @ObservationIgnored private var expire: (() -> Void)?
@@ -38,11 +38,19 @@ final class ContinuedWork {
     @ObservationIgnored private var agentProgress: ExtendedAgentProgress?
     @ObservationIgnored private var workStartedAt: Double?
     @ObservationIgnored private var lastProgressAt: Double?
+    var supported: Bool {
+        if #available(iOS 27.0, *) { return true }
+        return false
+    }
     var running: Bool { task != nil }
     var pending: Bool { identifier != nil && task == nil }
     var agentWorkComplete: Bool { agentProgress?.complete == true }
 
     func prepareConfiguration() {
+        guard supported else {
+            snapshot.status = "unsupportedOnThisOS"
+            return
+        }
         guard let bundle = Bundle.main.bundleIdentifier else { return }
         let pattern = bundle + ".probe.*"
         let allowed = Bundle.main.object(forInfoDictionaryKey: "BGTaskSchedulerPermittedIdentifiers") as? [String] ?? []
@@ -54,6 +62,7 @@ final class ContinuedWork {
         snapshot.status = "readyToRegister"
     }
 
+    @available(iOS 27.0, *)
     private func register(identifier: String) -> Bool {
         snapshot.registrationAttempts += 1
         // The wildcard belongs in Info.plist. Register the concrete unique ID
@@ -92,6 +101,10 @@ final class ContinuedWork {
     }
 
     func submit(start: @escaping () -> Void, expire: @escaping () -> Void) {
+        guard #available(iOS 27.0, *) else {
+            snapshot.status = "unsupportedOnThisOS"
+            return
+        }
         guard snapshot.bundleMatchesConfiguration, !running, !pending, let bundle = Bundle.main.bundleIdentifier else { return }
         snapshot.status = "submitted"
         snapshot.errorCode = nil
@@ -147,7 +160,8 @@ final class ContinuedWork {
     }
 
     func requireSelectedInput(plan: String = "singleDelayedTap") -> Bool {
-        guard let task, snapshot.completionPolicy == "imageQuota" else { return false }
+        guard #available(iOS 27.0, *), let task = task as? BGContinuedProcessingTask,
+              snapshot.completionPolicy == "imageQuota" else { return false }
         progress.requireSelectedInput()
         snapshot.inputPlan = plan
         snapshot.requiresSelectedInput = true
@@ -159,7 +173,8 @@ final class ContinuedWork {
     /// Capture and action milestones must both finish. Count actual images
     /// during the delayed observation phase; do not report an idle 0/5 task.
     func requireAgentRun() -> Bool {
-        guard let task, snapshot.completionPolicy == "imageQuota" else { return false }
+        guard #available(iOS 27.0, *), let task = task as? BGContinuedProcessingTask,
+              snapshot.completionPolicy == "imageQuota" else { return false }
         snapshot.completionPolicy = "imageQuotaAndAgentRunner"
         snapshot.inputPlan = "agentTapWaitTapFinishAfter60Seconds"
         agentProgress = ExtendedAgentProgress(completedImages: snapshot.completedImages)
@@ -168,11 +183,13 @@ final class ContinuedWork {
     }
 
     func updateAgentProgress(resolvedDecisions: Int, completed: Bool) {
-        guard let task, agentProgress != nil else { return }
+        guard #available(iOS 27.0, *), let task = task as? BGContinuedProcessingTask,
+              agentProgress != nil else { return }
         agentProgress?.updateRunner(resolvedDecisions: resolvedDecisions, completed: completed)
         publishAgentProgress(task)
     }
 
+    @available(iOS 27.0, *)
     private func publishAgentProgress(_ task: BGContinuedProcessingTask) {
         guard let agentProgress else { return }
         snapshot.completedImages = agentProgress.completedImages
@@ -182,6 +199,7 @@ final class ContinuedWork {
         task.updateTitle("cell-use", subtitle: "Images \(min(agentProgress.completedImages, agentProgress.targetImages))/60; decisions \(agentProgress.resolvedDecisions)/4")
     }
 
+    @available(iOS 27.0, *)
     private func publishProgress(_ task: BGContinuedProcessingTask, completed: Int, total: Int) {
         if completed > snapshot.progressCompletedUnits {
             snapshot.progressAdvances += 1
@@ -194,7 +212,7 @@ final class ContinuedWork {
     }
 
     func receivedImage(selectedInputFinished: Bool = false) -> Bool {
-        guard let task else { return false }
+        guard #available(iOS 27.0, *), let task = task as? BGContinuedProcessingTask else { return false }
         if agentProgress != nil {
             agentProgress?.receivedImage()
             publishAgentProgress(task)
