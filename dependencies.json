@@ -10,7 +10,7 @@
     },
     "probePatch": {
       "path": "Patches/devicehub-media-diagnostics.patch",
-      "sha256": "198f8a441b78e542954b4cf88e41e4753250c193f01fe21a980d2726a9ab06aa",
+      "sha256": "b0022177dd3896607d4b324c016aa2dace0f4f151e35ccbe84053a75352116ec",
       "files": {
         "Packages/DeviceHubKit/Sources/DeviceHubMedia/DeviceHubMedia.swift": {
           "before": "af3f4f88be05ee72d52458fc3462a8b25dfd83205248576695743bc23dcf3ccc",
@@ -22,7 +22,7 @@
         },
         "Packages/DeviceHubKit/Sources/DeviceHubMedia/HEVCVideoDecoder.swift": {
           "before": "6f0c32f8215a44a36a819c0acc17282f5c45e2483ad7cab8f56ef2e9dbe94942",
-          "after": "e7609d2ac56a003db5e9cca359e7e50f42fc2202ad3f71b061155bb69f9936c2"
+          "after": "25b953df074e20a67d8fbc0d074b937d6355a749f1c1e733040fcab3779fb6a2"
         },
         "Rust/DeviceHubFFI/include/device_hub_ffi.h": {
           "before": "52a2f0704ac2dcc60cf7b28e451fa7cfd19d9ba15ee00665a8d184c9647d810d",
@@ -95,6 +95,10 @@
         "Scripts/build-protocol-xcframework.sh": {
           "before": "33822ba8c430c586025a9c1358ab2e33835de75cfbbabcb6c251de7f4c94be6a",
           "after": "45f07acbdb18310a593e57944f1295ddd93ee9ef2f05718ee144c811426663e8"
+        },
+        "Scripts/verify-protocol-xcframework.sh": {
+          "before": "fafe531582864c57813f6d698bbbf4e4bca0f88612082ec8ee2717a6f42a2c9c",
+          "after": "6310f0112ff3f02445aebc773a3a2a0aa512ef851fc9b5bed432badd1d7d59d5"
         }
       }
     }

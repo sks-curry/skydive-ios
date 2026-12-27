@@ -158,7 +158,7 @@
      }
 --- a/Packages/DeviceHubKit/Sources/DeviceHubMedia/HEVCVideoDecoder.swift
 +++ b/Packages/DeviceHubKit/Sources/DeviceHubMedia/HEVCVideoDecoder.swift
-@@ -32,6 +32,7 @@
+@@ -32,10 +32,16 @@
      public nonisolated let frames: AsyncThrowingStream<RemoteDisplayFrame, Error>
  
      private let generation: SessionGeneration
@@ -166,15 +166,47 @@
      private let gate: FrameDeliveryGate
      private var nextPipelineToken: UInt64 = 1
      private var nextPresentationTimeValue: Int64 = 0
-@@ -54,6 +55,7 @@
+-    private var pipeline: DecoderPipeline?
++    // The resource owner is private to this actor; only callbacks retain the gate.
++    private let lifetime: DecoderLifetime
++    private var pipeline: DecoderPipeline? {
++        get { lifetime.pipeline }
++        set { lifetime.pipeline = newValue }
++    }
+     private var stopped = false
+     private var tracedDecodeCount = 0
+ 
+@@ -54,27 +60,9 @@
          }
          frames = pair.stream
          self.generation = generation
 +        self.decoderMode = MediaFailureProbe.shared.decoderMode
          self.gate = gate
+-    }
+-
+-    isolated deinit {
+-        gate.stopAccepting()
+-        if let pipeline {
+-            let status = VTDecompressionSessionWaitForAsynchronousFrames(
+-                pipeline.session
+-            )
+-            VTDecompressionSessionInvalidate(pipeline.session)
+-            if status != noErr {
+-                gate.finish(
+-                    throwing: mediaSystemError(
+-                        operation: .waitForFrames,
+-                        status: status
+-                    )
+-                )
+-                return
+-            }
+-        }
+-        gate.finish()
++        self.lifetime = DecoderLifetime(gate: gate)
      }
  
-@@ -141,6 +143,8 @@
+     /// Submits one complete access unit for asynchronous low-latency decoding.
+@@ -141,6 +129,8 @@
              completionHandler: completion
          )
          guard status == noErr else {
@@ -183,7 +215,7 @@
              DeviceHubMediaTrace.emit(
                  "decoder_submit_failed status=\(status)"
              )
-@@ -269,19 +273,39 @@
+@@ -269,19 +259,39 @@
              kCVPixelBufferIOSurfacePropertiesKey:
                  [:] as CFDictionary
          ] as CFDictionary
@@ -224,7 +256,47 @@
          }
  
          let propertyStatus = VTSessionSetProperty(
-@@ -462,6 +486,8 @@
+@@ -315,6 +325,39 @@
+     let formatDescription: CMVideoFormatDescription
+     let session: VTDecompressionSession
+     let token: UInt64
++}
++
++/// No references to this owner escape the actor. When its final reference is
++/// released, all actor calls have ended; the C callbacks hold only the gate.
++/// Ordinary class deinit avoids the actor-isolated deinit runtime (iOS 18.4+)
++/// while preserving the original stop/wait/invalidate/finish order.
++private final class DecoderLifetime {
++    private let gate: FrameDeliveryGate
++    var pipeline: DecoderPipeline?
++
++    init(gate: FrameDeliveryGate) {
++        self.gate = gate
++    }
++
++    deinit {
++        gate.stopAccepting()
++        if let pipeline {
++            let status = VTDecompressionSessionWaitForAsynchronousFrames(
++                pipeline.session
++            )
++            VTDecompressionSessionInvalidate(pipeline.session)
++            if status != noErr {
++                gate.finish(
++                    throwing: mediaSystemError(
++                        operation: .waitForFrames,
++                        status: status
++                    )
++                )
++                return
++            }
++        }
++        gate.finish()
++    }
+ }
+ 
+ private typealias DecodeCompletion = @Sendable (
+@@ -462,6 +505,8 @@
              return
          }
          guard status == noErr else {
@@ -233,7 +305,7 @@
              fail(
                  token: token,
                  error: mediaSystemError(
-@@ -487,6 +513,9 @@
+@@ -487,6 +532,9 @@
              imageOut: &image
          )
          guard conversionStatus == noErr, let image else {
@@ -2153,3 +2225,28 @@
  readonly DEVICE_TARGET="aarch64-apple-ios"
  readonly SIMULATOR_TARGET="aarch64-apple-ios-sim"
  readonly RUST_TOOLCHAIN="${RUSTUP_TOOLCHAIN:-1.95.0}"
+--- a/Scripts/verify-protocol-xcframework.sh
++++ b/Scripts/verify-protocol-xcframework.sh
+@@ -16,7 +16,7 @@
+ readonly DEVICE_SLICE="$XCFRAMEWORK/ios-arm64"
+ readonly SIMULATOR_SLICE="$XCFRAMEWORK/ios-arm64-simulator"
+ readonly LIBRARY_NAME="libdevice_hub_ffi.a"
+-readonly EXPECTED_MINIMUM="27.0"
++readonly EXPECTED_MINIMUM="18.0"
+ 
+ if [[ ! -d "$XCFRAMEWORK" ]]; then
+   echo "error: XCFramework does not exist: $XCFRAMEWORK" >&2
+@@ -56,6 +56,7 @@
+     -Wall \
+     -Wextra \
+     -Werror \
++    -Wl,-fatal_warnings \
+     -I "$SOURCE_HEADERS" \
+     "$SMOKE_SOURCE" \
+     "$library" \
+@@ -106,4 +107,4 @@
+   -I "$SOURCE_HEADERS" \
+   "$SMOKE_SOURCE"
+ 
+-echo "Verified Device Hub XCFramework: arm64 iOS 27 + arm64 Simulator 27."
++echo "Verified Device Hub XCFramework: arm64 iOS 18.0 + arm64 Simulator 18.0."
